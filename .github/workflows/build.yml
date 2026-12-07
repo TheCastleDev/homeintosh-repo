@@ -1,0 +1,61 @@
+name: Build recipe
+
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Recipe id (file name in recipes/)
+        required: true
+        type: string
+      tag:
+        description: Release tag (empty for recipe-<id>-<run>)
+        required: false
+        type: string
+      publish:
+        description: Create a GitHub release with the archive
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Intel macOS runner. Free and unlimited for public repositories.
+    # Alternatives: macos-26-intel, macos-15-large.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build
+        run: node scripts/build-recipe.mjs "${{ inputs.id }}" dist
+
+      - name: Show result
+        run: |
+          ls -lh dist
+          file dist/* 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recipe-${{ inputs.id }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then tag="recipe-${{ inputs.id }}-${{ github.run_number }}"; fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "${{ inputs.id }}" --notes "Prebuilt Intel macOS archive for recipe \`${{ inputs.id }}\`."
+          fi
+          gh release upload "$tag" dist/* --clobber
+          echo "### Release ready" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
